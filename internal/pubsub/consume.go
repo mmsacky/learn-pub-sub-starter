@@ -61,22 +61,54 @@ func DeclareAndBind(conn *amqp.Connection, exchange, queueName, key string, queu
 }
 
 func SubscribeJSON[T any](conn *amqp.Connection, exchange, queueName, key string, queueType SimpleQueueType, handler func(T) AckType) error {
+	return subscribe(conn, exchange, queueName, key, queueType, handler, func(data []byte) (T, error) {
+		var msg T
+		err := json.Unmarshal(data, &msg)
+		return msg, err
+	})
+}
 
+func PublishGob[T any](ch *amqp.Channel, exchange, key string, val T) error {
+	var buf bytes.Buffer
+	encoder := gob.NewEncoder(&buf)
+	err := encoder.Encode(val)
+	if err != nil {
+		return err
+	}
+	return ch.PublishWithContext(context.Background(), exchange, key, false, false, amqp.Publishing{ContentType: "application/gob", Body: buf.Bytes()})
+}
+
+func PublishGameLog(gl routing.GameLog, ch *amqp.Channel, exchange, key string) error {
+	return PublishGob(ch, exchange, key, gl)
+}
+
+func SubscribeGob[T any](conn *amqp.Connection, exchange, queueName, key string, queueType SimpleQueueType, handler func(T) AckType) error {
+	return subscribe(conn, exchange, queueName, key, queueType, handler, func(data []byte) (T, error) {
+		var msg T
+		buf := bytes.NewReader(data)
+		decoder := gob.NewDecoder(buf)
+		err := decoder.Decode(&msg)
+		return msg, err
+	})
+}
+
+func subscribe[T any](conn *amqp.Connection, exchange, queueName, key string, queueType SimpleQueueType, handler func(T) AckType, unmarshaller func([]byte) (T, error)) error {
 	ch, queue, err := DeclareAndBind(conn, exchange, queueName, key, queueType)
 	if err != nil {
 		return err
 	}
-
 	deliveryCh, err := ch.Consume(queue.Name, "", false, false, false, false, nil)
 	if err != nil {
 		return err
 	}
+
 	go func() {
+		defer ch.Close()
 		for delivery := range deliveryCh {
-			var msg T
-			err := json.Unmarshal(delivery.Body, &msg)
+			msg, err := unmarshaller(delivery.Body)
 			if err != nil {
 				log.Printf("failed to unmarshal message: %v", err)
+				delivery.Nack(false, false)
 				continue
 			}
 			acktype := handler(msg)
@@ -94,20 +126,5 @@ func SubscribeJSON[T any](conn *amqp.Connection, exchange, queueName, key string
 
 		}
 	}()
-
 	return nil
-}
-
-func PublishGob[T any](ch *amqp.Channel, exchange, key string, val T) error {
-	var buf bytes.Buffer
-	encoder := gob.NewEncoder(&buf)
-	err := encoder.Encode(val)
-	if err != nil {
-		return err
-	}
-	return ch.PublishWithContext(context.Background(), exchange, key, false, false, amqp.Publishing{ContentType: "application/gob", Body: buf.Bytes()})
-}
-
-func PublishGameLog(gl routing.GameLog, ch *amqp.Channel, exchange, key string) error {
-	return PublishGob(ch, exchange, key, gl)
 }

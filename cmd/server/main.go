@@ -27,11 +27,10 @@ func main() {
 	}
 	defer publishCh.Close()
 
-	logCh, _, err := pubsub.DeclareAndBind(connection, routing.ExchangePerilTopic, routing.GameLogSlug, fmt.Sprintf("%s.*", routing.GameLogSlug), pubsub.Durable)
+	err = pubsub.SubscribeGob(connection, routing.ExchangePerilTopic, routing.GameLogSlug, fmt.Sprintf("%s.*", routing.GameLogSlug), pubsub.Durable, handlerGameLogs())
 	if err != nil {
-		log.Fatalf("unable to declare and bind channel: %v", err)
+		log.Fatalf("could not subscribe to game logs: %v", err)
 	}
-	defer logCh.Close()
 
 	fmt.Println()
 	gamelogic.PrintServerHelp()
@@ -64,4 +63,15 @@ InfiniteLoop:
 	}
 	fmt.Println("Shutting down program and closing the connection on", connectionURL)
 
+}
+
+func handlerGameLogs() func(routing.GameLog) pubsub.AckType {
+	return func(gamelog routing.GameLog) pubsub.AckType {
+		defer fmt.Print("> ")
+		err := gamelogic.WriteLog(gamelog)
+		if err != nil {
+			return pubsub.NackRequeue
+		}
+		return pubsub.Ack
+	}
 }
