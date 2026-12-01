@@ -64,10 +64,4 @@ InfiniteLoop:
 	}
 	fmt.Println("Shutting down program and closing the connection on", connectionURL)
 
-	// signalChan := make(chan os.Signal, 1)
-	// signal.Notify(signalChan, os.Interrupt)
-	// <-signalChan
-	// fmt.Println()
-	// fmt.Println("Shutting down program and closing the connection on", connectionURL)
-
 }

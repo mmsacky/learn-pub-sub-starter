@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"log"
+	"time"
 
 	"github.com/bootdotdev/learn-pub-sub-starter/internal/gamelogic"
 	"github.com/bootdotdev/learn-pub-sub-starter/internal/pubsub"
@@ -49,7 +50,7 @@ func main() {
 		log.Fatalf("could not subscribe to move: %v", err)
 	}
 	warBindingKey := routing.WarRecognitionsPrefix + ".*"
-	err = pubsub.SubscribeJSON(conn, routing.ExchangePerilTopic, "war", warBindingKey, pubsub.Durable, handlerWar(gamestate))
+	err = pubsub.SubscribeJSON(conn, routing.ExchangePerilTopic, "war", warBindingKey, pubsub.Durable, handlerWar(gamestate, publishCh))
 	if err != nil {
 		log.Fatalf("could not subscribe to war: %v", err)
 	}
@@ -129,27 +130,39 @@ func handlerMove(gs *gamelogic.GameState, ch *amqp.Channel) func(gamelogic.ArmyM
 	}
 }
 
-func handlerWar(gs *gamelogic.GameState) func(gamelogic.RecognitionOfWar) pubsub.AckType {
+func handlerWar(gs *gamelogic.GameState, ch *amqp.Channel) func(gamelogic.RecognitionOfWar) pubsub.AckType {
 	return func(rw gamelogic.RecognitionOfWar) pubsub.AckType {
 		defer fmt.Print("> ")
-		outcome, _, _ := gs.HandleWar(rw)
+		outcome, winner, loser := gs.HandleWar(rw)
+
+		// winMsg := fmt.Sprintf("%s won a war against %s", winner, loser)
+		// drawMsg := fmt.Sprintf("A war between %s and %s resulted in a draw", winner, loser)
+		var msg string
 		switch outcome {
 		case gamelogic.WarOutcomeNotInvolved:
 			return pubsub.NackRequeue
 		case gamelogic.WarOutcomeNoUnits:
 			return pubsub.NackDiscard
-		case gamelogic.WarOutcomeOpponentWon, gamelogic.WarOutcomeYouWon, gamelogic.WarOutcomeDraw:
-			return pubsub.Ack
+		case gamelogic.WarOutcomeOpponentWon, gamelogic.WarOutcomeYouWon:
+			msg = fmt.Sprintf("%s won a war against %s", winner, loser)
+		case gamelogic.WarOutcomeDraw:
+			msg = fmt.Sprintf("A war between %s and %s resulted in a draw", winner, loser)
 		default:
 			fmt.Printf("error: unknown war outcome %v\n", outcome)
 			return pubsub.NackDiscard
 		}
 
+		fmt.Println(msg)
+		err := pubsub.PublishGameLog(routing.GameLog{
+			CurrentTime: time.Now(),
+			Message:     msg,
+			Username:    rw.Attacker.Username,
+		}, ch, routing.ExchangePerilTopic, routing.GameLogSlug+"."+rw.Attacker.Username)
+		if err != nil {
+			return pubsub.NackRequeue
+		}
+		return pubsub.Ack
+
 	}
 
 }
-
-// signalChan := make(chan os.Signal, 1)
-// signal.Notify(signalChan, os.Interrupt)
-// <-signalChan
-// fmt.Println("Exiting client and closing the connection on", connectionURL)
