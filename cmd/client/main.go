@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"log"
+	"strconv"
 	"time"
 
 	"github.com/bootdotdev/learn-pub-sub-starter/internal/gamelogic"
@@ -83,7 +84,29 @@ InfiniteLoop:
 		case "help":
 			gamelogic.PrintClientHelp()
 		case "spam":
-			fmt.Println("Spamming not allowed yet!")
+			if len(input) < 2 {
+				fmt.Println("Spam requires an amount")
+				continue
+			}
+			spamAmount, err := strconv.Atoi(input[1])
+			if err != nil {
+				log.Printf("Conversion failed: %v", err)
+				continue
+			}
+			for range spamAmount {
+				msg := gamelogic.GetMaliciousLog()
+				maliciousLog := routing.GameLog{
+					CurrentTime: time.Now(),
+					Message:     msg,
+					Username:    username,
+				}
+				err = pubsub.PublishGameLog(maliciousLog, publishCh, routing.ExchangePerilTopic, fmt.Sprintf("%s.%s", routing.GameLogSlug, username))
+				if err != nil {
+					log.Printf("failed to publish malicious message: %v", err)
+					continue
+				}
+
+			}
 		case "quit":
 			gamelogic.PrintQuit()
 			break InfiniteLoop
@@ -135,8 +158,6 @@ func handlerWar(gs *gamelogic.GameState, ch *amqp.Channel) func(gamelogic.Recogn
 		defer fmt.Print("> ")
 		outcome, winner, loser := gs.HandleWar(rw)
 
-		// winMsg := fmt.Sprintf("%s won a war against %s", winner, loser)
-		// drawMsg := fmt.Sprintf("A war between %s and %s resulted in a draw", winner, loser)
 		var msg string
 		switch outcome {
 		case gamelogic.WarOutcomeNotInvolved:
